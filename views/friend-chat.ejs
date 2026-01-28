@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat with <%= friend.name %></title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        /* Custom scrollbar for message container */
+        #message-container::-webkit-scrollbar {
+            width: 6px;
+        }
+        #message-container::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+        #message-container::-webkit-scrollbar-thumb {
+            background: #888;
+            border-radius: 3px;
+        }
+        #message-container::-webkit-scrollbar-thumb:hover {
+            background: #555;
+        }
+        /* Ensure message container takes available height */
+        #message-container {
+            height: calc(100vh - 160px);
+            max-height: calc(100vh - 160px);
+            padding-bottom: 16px; /* Add padding to prevent last message from being hidden */
+        }
+        @media (max-width: 640px) {
+            #message-container {
+                height: calc(100vh - 140px);
+                max-height: calc(100vh - 140px);
+                padding-bottom: 80px; /* Increased padding on mobile to ensure visibility */
+            }
+            .chat-container {
+                height: 100%;
+                position: fixed;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
+            }
+            #chatform {
+                position: fixed;
+                bottom: 0;
+                left: 0;
+                right: 0;
+                background: white;
+                padding: 8px;
+                box-shadow: 0 -2px 10px rgba(0,0,0,0.1);
+                z-index: 10;
+            }
+            /* Add padding to the chat area to prevent content from being hidden behind the fixed form */
+            #chatArea {
+                padding-bottom: 60px;
+            }
+        }
+        @keyframes calling {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+            100% { transform: scale(1); }
+        }
+        .calling-animation {
+            animation: calling 1s infinite;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 h-screen overflow-hidden">
+    <div class="chat-container w-full h-full">
+        <div class="bg-white h-full flex flex-col">
+            <!-- Header -->
+            <div class="bg-blue-600 text-white p-3 sm:p-4 flex justify-between items-center z-10">
+                <div class="flex items-center">
+                    <a href="/auth/dashboard" class="mr-3 sm:mr-4">
+                        <i class="fas fa-arrow-left"></i>
+                    </a>
+                    <div>
+                        <h1 class="text-lg sm:text-xl font-bold"><%= friend.name %></h1>
+                        <p class="text-xs sm:text-sm" id="status">Online</p>
+                    </div>
+                </div>
+                <div class="flex space-x-2 sm:space-x-4">
+                    <button id="videoCallBtn" class="bg-blue-500 hover:bg-blue-700 text-white px-3 py-2 rounded text-sm sm:text-base">
+                        <i class="fas fa-video"></i>
+                    </button>
+                    <button id="audioCallBtn" class="bg-blue-500 hover:bg-blue-700 text-white px-3 py-2 rounded text-sm sm:text-base">
+                        <i class="fas fa-phone"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Chat and Video Area -->
+            <div class="flex-1 flex overflow-hidden relative">
+                <!-- Chat Area -->
+                <div class="flex-1 flex flex-col h-full" id="chatArea">
+                    <div id="message-container" class="flex-1 overflow-y-auto space-y-2 sm:space-y-4 px-3 sm:px-4">
+                        <!-- Messages will be added here -->
+                    </div>
+                    <form id="chatform" class="flex items-center space-x-2 w-full bg-white p-2 sm:p-3 border-t">
+                        <input type="file" id="imageInput" accept="image/*" class="hidden">
+                        <button type="button" onclick="document.getElementById('imageInput').click()" 
+                            class="p-2 hover:bg-gray-100 rounded-full flex-shrink-0">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 sm:h-6 sm:w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
+                        </button>
+                        <input type="text" id="messagebox" 
+                            class="flex-1 border rounded-lg px-3 py-2 sm:px-4 sm:py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm sm:text-base"
+                            placeholder="Type your message...">
+                        <button type="submit" 
+                            class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex-shrink-0 text-sm sm:text-base">
+                            <i class="fas fa-paper-plane"></i>
+                        </button>
+                    </form>
+                </div>
+
+                <!-- Video Call Area (hidden by default) -->
+                <div id="videoArea" class="hidden fixed inset-0 w-full h-full bg-gray-900 z-50">
+                    <div id="remoteVideo" class="w-full h-full">
+                        <video class="w-full h-full object-cover" autoplay playsinline></video>
+                    </div>
+                    <div id="localVideo" class="absolute top-4 right-4 w-1/4 max-w-[200px] bg-black rounded-lg shadow-lg">
+                        <video class="w-full h-full object-cover rounded-lg" autoplay playsinline muted></video>
+                    </div>
+                    <div class="absolute bottom-8 left-1/2 transform -translate-x-1/2 flex justify-center space-x-6">
+                        <button id="toggleMicBtn" class="bg-gray-600 hover:bg-gray-700 text-white p-4 rounded-full shadow-lg transition-all">
+                            <i class="fas fa-microphone text-xl"></i>
+                        </button>
+                        <button id="toggleVideoBtn" class="bg-gray-600 hover:bg-gray-700 text-white p-4 rounded-full shadow-lg transition-all">
+                            <i class="fas fa-video text-xl"></i>
+                        </button>
+                        <button id="endCallBtn" class="bg-red-600 hover:bg-red-700 text-white p-4 rounded-full shadow-lg transition-all">
+                            <i class="fas fa-phone-slash text-xl"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Outgoing Call Modal -->
+                <div id="outgoingCallModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                    <div class="bg-white rounded-lg p-6 max-w-sm w-full mx-4">
+                        <div class="text-center mb-6">
+                            <div class="w-20 h-20 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4 calling-animation">
+                                <i class="fas fa-phone-alt text-blue-600 text-3xl"></i>
+                            </div>
+                            <h3 class="text-xl font-semibold mb-2">Calling...</h3>
+                            <p class="text-gray-600"><%= friend.name %></p>
+                        </div>
+                        <div class="flex justify-center">
+                            <button id="cancelCallBtn" class="bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded-lg flex items-center">
+                                <i class="fas fa-phone-slash mr-2"></i>
+                                Cancel
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Incoming Call Modal -->
+                <div id="incomingCallModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                    <div class="bg-white rounded-lg p-6 max-w-sm w-full mx-4">
+                        <div class="text-center mb-6">
+                            <div class="w-20 h-20 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                <i class="fas fa-video text-blue-600 text-3xl"></i>
+                            </div>
+                            <h3 class="text-xl font-semibold mb-2">Incoming Video Call</h3>
+                            <p class="text-gray-600">from <%= friend.name %></p>
+                        </div>
+                        <div class="flex justify-center space-x-4">
+                            <button id="acceptCallBtn" class="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg flex items-center">
+                                <i class="fas fa-phone-alt mr-2"></i>
+                                Accept
+                            </button>
+                            <button id="rejectCallBtn" class="bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded-lg flex items-center">
+                                <i class="fas fa-phone-slash mr-2"></i>
+                                Reject
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Add audio elements -->
+                <audio id="ringtone" loop>
+                    <source src="https://assets.mixkit.co/active_storage/sfx/2358/2358-preview.mp3" type="audio/mpeg">
+                </audio>
+                <audio id="outgoingRingtone" loop>
+                    <source src="https://assets.mixkit.co/active_storage/sfx/2359/2359-preview.mp3" type="audio/mpeg">
+                </audio>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Get the current hostname and port
+        const currentHost = window.location.hostname;
+        const currentPort = window.location.port;
+        const socketUrl = `${window.location.protocol}//${currentHost}${currentPort ? ':' + currentPort : ''}`;
+
+        // Load chat history when page loads
+        async function loadChatHistory() {
+            try {
+                const friendId = '<%= friend.uniqueId %>';
+                const response = await fetch(`/auth/chat-history/${friendId}`);
+                const data = await response.json();
+                
+                if (data.success) {
+                    const messageContainer = document.getElementById('message-container');
+                    messageContainer.innerHTML = ''; // Clear existing messages
+                    
+                    data.messages.forEach(msg => {
+                        const isOwnMessage = msg.from === '<%= user.uniqueId %>';
+                        const messageDiv = document.createElement('div');
+                        messageDiv.classList.add('flex', 'my-2', isOwnMessage ? 'justify-end' : 'justify-start');
+                        
+                        const messageContent = document.createElement('div');
+                        messageContent.classList.add(
+                            'max-w-[70%]',
+                            'break-words',
+                            'rounded-lg',
+                            'px-4',
+                            'py-2',
+                            isOwnMessage ? 'bg-blue-500' : 'bg-gray-300',
+                            isOwnMessage ? 'text-white' : 'text-black'
+                        );
+                        
+                        if (msg.content.startsWith('<img>')) {
+                            const img = document.createElement('img');
+                            img.src = msg.content.replace('<img>', '').replace('</img>', '');
+                            img.classList.add('max-w-full', 'rounded');
+                            img.style.maxHeight = '300px';
+                            messageContent.appendChild(img);
+                        } else {
+                            messageContent.textContent = msg.content;
+                        }
+                        
+                        messageDiv.appendChild(messageContent);
+                        messageContainer.appendChild(messageDiv);
+                    });
+                    
+                    // Scroll to bottom
+                    messageContainer.scrollTop = messageContainer.scrollHeight;
+                }
+            } catch (error) {
+                console.error('Error loading chat history:', error);
+            }
+        }
+
+        // Load chat history when page loads
+        window.addEventListener('load', loadChatHistory);
+
+        // Connect to socket
+        const socket = io(socketUrl, {
+            path: '/socket.io',
+            withCredentials: true,
+            transports: ['websocket', 'polling'],
+            reconnection: true,
+            reconnectionAttempts: 5,
+            reconnectionDelay: 1000
+        });
+
+        // Store current user's uniqueId and friend's uniqueId
+        const myUniqueId = '<%= user.uniqueId %>';
+        const friendId = '<%= friend.uniqueId %>';
+        let peerConnection = null;
+        let localStream = null;
+
+        // Connect to socket.io
+        socket.on('connect', () => {
+            console.log('Connected to socket in chat. My ID:', myUniqueId);
+            // Send online status immediately on connect
+            socket.emit('userOnline', { uniqueId: myUniqueId });
+            // Join private room for chat
+            socket.emit('joinPrivateRoom', { friendId });
+        });
+
+        socket.on('connect_error', (error) => {
+            console.error('Socket connection error:', error);
+        });
+
+        socket.on('reconnect', (attemptNumber) => {
+            console.log('Reconnected after', attemptNumber, 'attempts');
+            socket.emit('userOnline', { uniqueId: myUniqueId });
+            socket.emit('joinPrivateRoom', { friendId });
+        });
+
+        // Handle messages
+        socket.on('message', (message) => {
+            console.log('Received message:', message);
+            receiveMessage(message);
+        });
+
+        // Handle previous messages
+        socket.on('previousMessages', (messages) => {
+            console.log('Loading previous messages:', messages);
+            messages.forEach(msg => {
+                if (msg.from === myUniqueId) {
+                    attachMessage(msg.content);
+                } else {
+                    receiveMessage(msg.content);
+                }
+            });
+            scrollToBottom();
+        });
+
+        // Add image handling code
+        document.getElementById('imageInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            if (!file.type.startsWith('image/')) {
+                alert('Please select an image file');
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const imageData = event.target.result;
+                console.log('Sending image');
+                const message = `<img>${imageData}`;
+                socket.emit('message', message);
+                attachMessage(message);
+            };
+            reader.readAsDataURL(file);
+            e.target.value = '';
+        });
+
+        const chatform = document.getElementById('chatform');
+        const messagebox = document.getElementById('messagebox');
+
+        chatform.addEventListener("submit", function (event) {
+            event.preventDefault();
+            const message = messagebox.value.trim();
+            if (message) {
+                socket.emit('message', message);
+                attachMessage(message);
+                messagebox.value = "";
+            }
+        });
+
+        function attachMessage(message) {
+            console.log('Attaching message:', message.substring(0, 50) + '...');
+            const userMessageContainer = document.createElement('div');
+            userMessageContainer.classList.add('flex', 'my-2', 'justify-end');
+
+            const userMessageDiv = document.createElement('div');
+            
+            if (message.startsWith('<img>')) {
+                userMessageDiv.classList.add('bg-blue-600', 'p-2', 'rounded-lg', 'max-w-xs');
+                const img = document.createElement('img');
+                img.src = message.substring(5);
+                img.classList.add('max-w-full', 'rounded');
+                userMessageDiv.appendChild(img);
+            } else {
+                userMessageDiv.classList.add('bg-blue-600', 'text-white', 'p-3', 'rounded-lg', 'max-w-xs', 'break-words');
+                const userMessageText = document.createElement('p');
+                userMessageText.textContent = message;
+                userMessageDiv.appendChild(userMessageText);
+                
+                const timestamp = document.createElement('div');
+                timestamp.classList.add('text-xs', 'text-blue-200', 'mt-1');
+                timestamp.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                userMessageDiv.appendChild(timestamp);
+            }
+
+            userMessageContainer.appendChild(userMessageDiv);
+            document.getElementById('message-container').appendChild(userMessageContainer);
+            scrollToBottom();
+        }
+
+        function receiveMessage(message) {
+            console.log('Receiving message:', message.substring(0, 50) + '...');
+            const messageContainer = document.createElement('div');
+            messageContainer.classList.add('flex', 'my-2', 'justify-start');
+
+            const messageDiv = document.createElement('div');
+            
+            if (message.startsWith('<img>')) {
+                messageDiv.classList.add('bg-gray-100', 'p-2', 'rounded-lg', 'max-w-xs');
+                const img = document.createElement('img');
+                img.src = message.substring(5);
+                img.classList.add('max-w-full', 'rounded');
+                messageDiv.appendChild(img);
+            } else {
+                messageDiv.classList.add('bg-gray-100', 'text-gray-800', 'p-3', 'rounded-lg', 'max-w-xs', 'break-words');
+                const messageText = document.createElement('p');
+                messageText.textContent = message;
+                messageDiv.appendChild(messageText);
+                
+                const timestamp = document.createElement('div');
+                timestamp.classList.add('text-xs', 'text-gray-500', 'mt-1');
+                timestamp.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                messageDiv.appendChild(timestamp);
+            }
+
+            messageContainer.appendChild(messageDiv);
+            document.getElementById('message-container').appendChild(messageContainer);
+            scrollToBottom();
+        }
+
+        function scrollToBottom() {
+            const messageContainer = document.getElementById('message-container');
+            messageContainer.scrollTop = messageContainer.scrollHeight;
+        }
+
+        // Load previous messages
+        socket.emit('getMessages', { friendId: '<%= friend.uniqueId %>' });
+
+        // Video call functionality
+        let isCallInitiator = false;
+
+        function setupVideoElement(videoElement, stream) {
+            videoElement.srcObject = stream;
+            videoElement.onloadedmetadata = () => {
+                videoElement.play()
+                    .catch(e => console.error('Error playing video:', e));
+            };
+        }
+
+        async function startCall(isInitiator = false) {
+            try {
+                isCallInitiator = isInitiator;
+                
+                // Get local stream if not already available
+                if (!localStream) {
+                    localStream = await navigator.mediaDevices.getUserMedia({
+                        video: true,
+                        audio: true
+                    });
+                    const localVideo = document.querySelector('#localVideo video');
+                    setupVideoElement(localVideo, localStream);
+                }
+
+                // Show video area
+                document.getElementById('videoArea').classList.remove('hidden');
+                document.getElementById('chatArea').classList.add('hidden');
+
+                // Create and configure peer connection
+                const configuration = {
+                    iceServers: [
+                        { urls: 'stun:stun.l.google.com:19302' },
+                        { urls: 'stun:stun1.l.google.com:19302' },
+                        {
+                            urls: 'turn:numb.viagenie.ca',
+                            username: 'webrtc@live.com',
+                            credential: 'muazkh'
+                        }
+                    ]
+                };
+
+                if (peerConnection) {
+                    peerConnection.close();
+                }
+                peerConnection = new RTCPeerConnection(configuration);
+
+                // Add local tracks to peer connection
+                localStream.getTracks().forEach(track => {
+                    console.log('Adding local track:', track.kind);
+                    peerConnection.addTrack(track, localStream);
+                });
+
+                // Set up remote video handling
+                peerConnection.ontrack = (event) => {
+                    console.log('Received remote track:', event.track.kind);
+                    const remoteVideo = document.querySelector('#remoteVideo video');
+                    if (event.streams && event.streams[0]) {
+                        setupVideoElement(remoteVideo, event.streams[0]);
+                    }
+                };
+
+                // Connection state monitoring
+                peerConnection.onconnectionstatechange = () => {
+                    console.log('Connection state changed:', peerConnection.connectionState);
+                    if (peerConnection.connectionState === 'failed') {
+                        console.error('Connection failed, ending call');
+                        endCall();
+                    }
+                };
+
+                // ICE connection state monitoring
+                peerConnection.oniceconnectionstatechange = () => {
+                    console.log('ICE connection state:', peerConnection.iceConnectionState);
+                };
+
+                // ICE candidate handling
+                peerConnection.onicecandidate = (event) => {
+                    if (event.candidate) {
+                        console.log('Sending ICE candidate');
+                        socket.emit('iceCandidate', {
+                            target: friendId,
+                            candidate: event.candidate
+                        });
+                    }
+                };
+
+                // Only create offer if we're the initiator
+                if (isInitiator) {
+                    console.log('Creating offer as initiator');
+                    const offer = await peerConnection.createOffer({
+                        offerToReceiveAudio: true,
+                        offerToReceiveVideo: true
+                    });
+                    await peerConnection.setLocalDescription(offer);
+                    console.log('Sending video offer');
+                    socket.emit('videoOffer', {
+                        target: friendId,
+                        sdp: peerConnection.localDescription
+                    });
+                }
+
+            } catch (error) {
+                console.error('Error in startCall:', error);
+                alert('Failed to start video call. Please make sure your camera and microphone are available.');
+                endCall();
+            }
+        }
+
+        socket.on('videoOffer', async (data) => {
+            try {
+                console.log('Received video offer');
+                const { from, sdp } = data;
+
+                // Initialize call as non-initiator
+                await startCall(false);
+
+                // Set remote description first
+                console.log('Setting remote description from offer');
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
+
+                // Create and send answer
+                console.log('Creating answer');
+                const answer = await peerConnection.createAnswer({
+                    offerToReceiveAudio: true,
+                    offerToReceiveVideo: true
+                });
+                console.log('Setting local description');
+                await peerConnection.setLocalDescription(answer);
+
+                console.log('Sending video answer');
+                socket.emit('videoAnswer', {
+                    target: from,
+                    sdp: peerConnection.localDescription
+                });
+
+            } catch (error) {
+                console.error('Error handling video offer:', error);
+                alert('Failed to accept video call. Please make sure your camera and microphone are available.');
+                endCall();
+            }
+        });
+
+        socket.on('videoAnswer', async (data) => {
+            try {
+                console.log('Received video answer');
+                const { from, sdp } = data;
+
+                if (!peerConnection) {
+                    console.error('No peer connection exists!');
+                    return;
+                }
+
+                console.log('Setting remote description from answer');
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
+                console.log('Remote description set successfully');
+
+            } catch (error) {
+                console.error('Error handling video answer:', error);
+                endCall();
+            }
+        });
+
+        socket.on('iceCandidate', async (data) => {
+            try {
+                console.log('Received ICE candidate');
+                const { candidate } = data;
+
+                if (!peerConnection) {
+                    console.error('No peer connection exists!');
+                    return;
+                }
+
+                await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+                console.log('Added ICE candidate successfully');
+
+            } catch (error) {
+                console.error('Error adding ICE candidate:', error);
+            }
+        });
+
+        function endCall() {
+            console.log('Ending call');
+            if (localStream) {
+                localStream.getTracks().forEach(track => {
+                    track.stop();
+                    console.log('Stopped track:', track.kind);
+                });
+                localStream = null;
+            }
+
+            if (peerConnection) {
+                peerConnection.close();
+                peerConnection = null;
+            }
+
+            document.getElementById('videoArea').classList.add('hidden');
+            document.getElementById('chatArea').classList.remove('hidden');
+            
+            const remoteVideo = document.querySelector('#remoteVideo video');
+            const localVideo = document.querySelector('#localVideo video');
+            if (remoteVideo.srcObject) {
+                remoteVideo.srcObject.getTracks().forEach(track => track.stop());
+                remoteVideo.srcObject = null;
+            }
+            if (localVideo.srcObject) {
+                localVideo.srcObject = null;
+            }
+
+            document.getElementById('toggleVideoBtn').innerHTML = '<i class="fas fa-video"></i>';
+            document.getElementById('toggleMicBtn').innerHTML = '<i class="fas fa-microphone"></i>';
+
+            isCallInitiator = false;
+            socket.emit('callEnded', { target: friendId });
+        }
+
+        // Video call UI event handlers
+        document.getElementById('videoCallBtn').addEventListener('click', () => {
+            socket.emit('callRequest', { target: friendId });
+            document.getElementById('outgoingCallModal').classList.remove('hidden');
+            document.getElementById('outgoingRingtone').play();
+        });
+
+        socket.on('incomingCall', (data) => {
+            document.getElementById('ringtone').play();
+            document.getElementById('incomingCallModal').classList.remove('hidden');
+        });
+
+        document.getElementById('acceptCallBtn').addEventListener('click', async () => {
+            document.getElementById('ringtone').pause();
+            document.getElementById('ringtone').currentTime = 0;
+            document.getElementById('incomingCallModal').classList.add('hidden');
+            socket.emit('callResponse', { target: friendId, accepted: true });
+        });
+
+        socket.on('callResponseReceived', async ({ accepted }) => {
+            document.getElementById('outgoingCallModal').classList.add('hidden');
+            document.getElementById('outgoingRingtone').pause();
+            document.getElementById('outgoingRingtone').currentTime = 0;
+
+            if (accepted) {
+                await startCall(true);
+            }
+        });
+
+        socket.on('callEnded', () => {
+            document.getElementById('outgoingRingtone').pause();
+            document.getElementById('outgoingRingtone').currentTime = 0;
+            document.getElementById('outgoingCallModal').classList.add('hidden');
+            document.getElementById('ringtone').pause();
+            document.getElementById('ringtone').currentTime = 0;
+            document.getElementById('incomingCallModal').classList.add('hidden');
+            endCall();
+        });
+
+        // Add online status handling without modifying existing code
+        socket.on('friendStatus', (data) => {
+            const statusElement = document.getElementById('status');
+            if (data.friendId === friendId) {
+                if (data.isOnline) {
+                    statusElement.textContent = 'Online';
+                    statusElement.classList.remove('text-gray-400');
+                    statusElement.classList.add('text-green-400');
+                } else {
+                    const lastSeen = new Date().toLocaleString([], {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                    });
+                    statusElement.textContent = `Last seen ${lastSeen}`;
+                    statusElement.classList.remove('text-green-400');
+                    statusElement.classList.add('text-gray-400');
+                }
+            }
+        });
+    </script>
+</body>
+</html>
